@@ -153,6 +153,12 @@ h2 { font: 400 30px/1.1 var(--display); margin: 6px 0 0; text-wrap: balance; }
 .tile:hover img.thumb, .tile:focus-visible img.thumb { transform: scale(1.04); }
 #vw-frame.ig { aspect-ratio: 4 / 4.1 !important; background: #fff; }
 .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }
+/* Moving previews for YouTube films: a muted, looping 15-second section, slightly over-scaled to crop YouTube's overlays,
+   faded in over the still once it is playing. Clicks pass through to the link underneath. */
+.frame .ytbg { position: absolute; inset: 0; z-index: 1; overflow: hidden; opacity: 0; transition: opacity 1s ease; pointer-events: none; }
+.frame .ytbg.on { opacity: 1; }
+.frame .ytbg iframe { position: absolute; top: 50%; left: 50%; inset: auto; width: 120%; height: 120%; transform: translate(-50%, -50%); background: transparent; pointer-events: none; }
+.frame iframe.full { z-index: 3; }
 .swapping .stage-head, .swapping .pic, .swapping .stage-foot, .swapping .desc { opacity: 0; transform: translateY(6px); }
 .stage-head, .pic, .stage-foot, .desc { transition: opacity .4s var(--ease), transform .4s var(--ease); }
 
@@ -564,6 +570,7 @@ function layout(container, list) {
     const score = (last.full ? 0 : 1 - Math.min(1, last.fill)) + Math.abs(1 - f) * .15;
     if (score < bestScore) { bestScore = score; best = rows; }
   }
+  container.querySelectorAll(".cell").forEach(c => c._yt && c._yt.destroy());
   container.innerHTML = "";
   let y = 0;
   best.forEach(r => {
@@ -576,6 +583,7 @@ function layout(container, list) {
       const ox = x < 1 ? "left" : x + w > W - 1 ? "right" : "center", oy = y < 1 ? "top" : "center";
       cell.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${r.h}px;--ox:${ox};--oy:${oy};--grow:${isVert(p) ? 1.32 : p.ar > 1.5 ? 1.14 : 1.22}`;
       cell.innerHTML = tileHTML(p);
+      cell._p = p;
       cell.dataset.tone = p.tone;
       container.appendChild(cell);
       x += w + gap;
@@ -585,6 +593,10 @@ function layout(container, list) {
   container.style.height = (y - gap) + "px";
   container.querySelectorAll(".cell").forEach(cell => {
     cell.addEventListener("mouseenter", e => { setTone(cell.dataset.tone); ripple(container, e, cell); });
+    if (canHover && cell._p && cell._p.youtube) {
+      cell.addEventListener("mouseenter", () => { if (cell._yt) cell._yt.play(); else cell._yt = ytPreview(cell.querySelector(".frame"), cell._p); });
+      cell.addEventListener("mouseleave", () => cell._yt && cell._yt.pause());
+    }
     const a = cell.firstElementChild;
     if (a.dataset.t) a.addEventListener("click", () => {
       const c = CATS[a.getAttribute("href").slice(1)];
@@ -714,9 +726,61 @@ function setVideo(p) {
    (Embedded players only work on the hosted site; the "watch on YouTube" link always works.) */
 const watchUrl = p => p.youtube ? `https://www.youtube.com/watch?v=${p.youtube}` : p.instagram ? `https://www.instagram.com/reel/${p.instagram}/` : "";
 const embedUrl = p => p.youtube ? `https://www.youtube-nocookie.com/embed/${p.youtube}?autoplay=1&rel=0&modestbranding=1` : p.instagram ? `https://www.instagram.com/reel/${p.instagram}/embed/` : "";
+/* --- YouTube moving previews ---
+   Each visit picks a random 15-second section of every YouTube film (away from the very start and end)
+   and loops it silently. Needs YouTube's player script, so it only runs on the hosted site. */
+const SEG = 15;
+let ytApi = null, vwPreview = null;
+function loadYT() {
+  if (ytApi) return ytApi;
+  ytApi = new Promise(res => {
+    if (window.YT && window.YT.Player) return res(window.YT);
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { if (prev) prev(); res(window.YT); };
+    const sc = document.createElement("script");
+    sc.src = "https://www.youtube.com/iframe_api"; sc.async = true;
+    document.head.appendChild(sc);
+  });
+  return ytApi;
+}
+const toSec = rt => String(rt || "0:30").split(":").reduce((a, b) => a * 60 + (+b || 0), 0);
+function segment(p) {
+  if (p._seg) return p._seg;
+  const d = toSec(p.rt);
+  const lo = Math.min(5, Math.max(0, d - SEG)), hi = Math.max(lo, d - SEG - 8);
+  const st = Math.floor(lo + Math.random() * (hi - lo));
+  return (p._seg = [st, st + SEG]);
+}
+function ytPreview(box, p) {
+  if (reduce || !p.youtube) return null;
+  const wrap = document.createElement("div"); wrap.className = "ytbg";
+  const slot = document.createElement("div"); wrap.appendChild(slot); box.appendChild(wrap);
+  const [st, en] = segment(p);
+  const ctl = { player: null, timer: null, dead: false,
+    play() { try { this.player && this.player.playVideo(); } catch (_) {} },
+    pause() { try { this.player && this.player.pauseVideo(); } catch (_) {} },
+    destroy() { this.dead = true; clearInterval(this.timer); try { this.player && this.player.destroy(); } catch (_) {} wrap.remove(); } };
+  loadYT().then(YT => {
+    if (ctl.dead) return;
+    ctl.player = new YT.Player(slot, { videoId: p.youtube, host: "https://www.youtube-nocookie.com",
+      playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, fs: 0, modestbranding: 1, playsinline: 1, rel: 0, iv_load_policy: 3, start: st, origin: location.origin },
+      events: {
+        onReady: ev => { ev.target.mute(); ev.target.seekTo(st, true); ev.target.playVideo(); },
+        onStateChange: ev => {
+          if (ev.data === YT.PlayerState.PLAYING && !wrap.dataset.shown) { wrap.dataset.shown = 1; setTimeout(() => { if (!ctl.dead) wrap.classList.add("on"); }, 2500); }
+          if (ev.data === YT.PlayerState.ENDED) { ev.target.seekTo(st, true); ev.target.playVideo(); }
+        } } });
+    ctl.timer = setInterval(() => { try { if (ctl.player.getCurrentTime() >= en) ctl.player.seekTo(st, true); } catch (_) {} }, 400);
+  });
+  return ctl;
+}
+function stopViewerPreview() { if (vwPreview) { vwPreview.destroy(); vwPreview = null; } }
+const canHover = matchMedia("(hover: hover)").matches;
 function setYouTube(p) {
   const frame = $("vw-frame"), img = $("vw-thumb");
-  const old = frame.querySelector("iframe"); if (old) old.remove();
+  const old = frame.querySelector("iframe.full"); if (old) old.remove();
+  stopViewerPreview();
+  if (p.youtube) vwPreview = ytPreview(frame, p);
   frame.classList.remove("ig");
   const watch = watchUrl(p);
   $("vw-yt").hidden = !watch;
@@ -732,9 +796,11 @@ function playYouTube(e) {
   if (!p || !embedUrl(p)) return;
   e.preventDefault();
   const frame = $("vw-frame");
-  if (frame.querySelector("iframe")) return;
+  if (frame.querySelector("iframe.full")) return;
+  stopViewerPreview();
   if (p.instagram) frame.classList.add("ig");
   const f = document.createElement("iframe");
+  f.className = "full";
   f.src = embedUrl(p);
   f.title = p.t; f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen"; f.allowFullscreen = true;
   frame.appendChild(f);
@@ -810,7 +876,7 @@ function route() {
   document.querySelectorAll(".group a").forEach(a => a.dataset.v === h ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   if (current !== h) scrollTo(0, 0);
   current = h;
-  if (!CATS[h]) { setTone(BASE); $("vw-video").pause(); renderSet(null); }
+  if (!CATS[h]) { setTone(BASE); $("vw-video").pause(); renderSet(null); stopViewerPreview(); }
   playServices(h === "about");
   render(h);
 }
