@@ -157,7 +157,7 @@ h2 { font: 400 30px/1.1 var(--display); margin: 6px 0 0; text-wrap: balance; }
    faded in over the still once it is playing. Clicks pass through to the link underneath. */
 .frame .ytbg { position: absolute; inset: 0; z-index: 1; overflow: hidden; opacity: 0; transition: opacity 1s ease; pointer-events: none; }
 .frame .ytbg.on { opacity: 1; }
-.frame .ytbg iframe { position: absolute; top: 50%; left: 50%; inset: auto; width: 120%; height: 120%; transform: translate(-50%, -50%); background: transparent; pointer-events: none; }
+.frame .ytbg iframe { position: absolute; inset: auto; top: 50%; left: 50%; width: 120%; height: 120%; transform: translate(-50%, -50%); background: transparent; pointer-events: none; }
 .frame iframe.full { z-index: 3; }
 .swapping .stage-head, .swapping .pic, .swapping .stage-foot, .swapping .desc { opacity: 0; transform: translateY(6px); }
 .stage-head, .pic, .stage-foot, .desc { transition: opacity .4s var(--ease), transform .4s var(--ease); }
